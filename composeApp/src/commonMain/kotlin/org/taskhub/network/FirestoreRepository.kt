@@ -405,7 +405,7 @@ open class FirestoreRepository(
     // ────────────────────────────────────────────────────────
 
     /** Create a household (auto-generated doc ID). Requires auth (write). */
-    suspend fun createHousehold(
+    open suspend fun createHousehold(
         name: String,
         isPersonal: Boolean = false,
         spaceType: SpaceType = SpaceType.HOME,
@@ -804,7 +804,7 @@ open class FirestoreRepository(
     }
 
     /** Find a household by invite code. Uses the invites/{code} map (no list). */
-    suspend fun joinHousehold(inviteCode: String): HouseholdResponse = householdRepository.joinHousehold(inviteCode)
+    open suspend fun joinHousehold(inviteCode: String): HouseholdResponse = householdRepository.joinHousehold(inviteCode)
 
     // ────────────────────────────────────────────────────────
     //  Household membership, Members, User profile, Points — delegado en
@@ -816,7 +816,7 @@ open class FirestoreRepository(
     suspend fun isMember(householdId: String, userIds: List<String>): Boolean =
         memberRepository.isMember(householdId, userIds)
 
-    suspend fun isCurrentUserMember(householdId: String): Boolean =
+    open suspend fun isCurrentUserMember(householdId: String): Boolean =
         memberRepository.isCurrentUserMember(householdId)
 
     open suspend fun getMembers(householdId: String): List<MemberResponse> = memberRepository.getMembers(householdId)
@@ -1037,9 +1037,9 @@ open class FirestoreRepository(
     suspend fun updateMemberRole(householdId: String, memberId: String, role: String) =
         memberRepository.updateMemberRole(householdId, memberId, role)
 
-    suspend fun getUserProfile(userId: String): UserProfile? = memberRepository.getUserProfile(userId)
+    open suspend fun getUserProfile(userId: String): UserProfile? = memberRepository.getUserProfile(userId)
 
-    suspend fun upsertUserProfile(
+    open suspend fun upsertUserProfile(
         userId: String,
         displayName: String,
         avatarUrl: String? = null,
@@ -1600,7 +1600,7 @@ open class FirestoreRepository(
     // ────────────────────────────────────────────────────────
 
     /** Send a chat message to a household. */
-    suspend fun sendMessage(
+    open suspend fun sendMessage(
         householdId: String,
         memberId: String,
         authorName: String,
@@ -1608,11 +1608,11 @@ open class FirestoreRepository(
     ): org.taskhub.network.models.MessageResponse = householdRepository.sendMessage(householdId, memberId, authorName, text)
 
     /** List chat messages for a household, oldest first. Ver [HouseholdRepository.getMessages]. */
-    suspend fun getMessages(householdId: String, limit: Int? = null): List<org.taskhub.network.models.MessageResponse> =
+    open suspend fun getMessages(householdId: String, limit: Int? = null): List<org.taskhub.network.models.MessageResponse> =
         householdRepository.getMessages(householdId, limit)
 
     /** Ver [HouseholdRepository.purgeOldMessages]. */
-    suspend fun purgeOldMessages(
+    open suspend fun purgeOldMessages(
         householdId: String,
         all: List<org.taskhub.network.models.MessageResponse>,
         maxAgeMillis: Long = RETENTION_90_DAYS_MILLIS
@@ -1632,10 +1632,10 @@ open class FirestoreRepository(
     ): NotificationResponse = notificationRepository.createNotification(householdId, memberId, taskId, title, message)
 
     /** Ver [NotificationRepository.getNotifications]. */
-    suspend fun getNotifications(householdId: String, limit: Int? = null): List<NotificationResponse> =
+    open suspend fun getNotifications(householdId: String, limit: Int? = null): List<NotificationResponse> =
         notificationRepository.getNotifications(householdId, limit)
 
-    suspend fun markNotificationRead(householdId: String, notificationId: String) =
+    open suspend fun markNotificationRead(householdId: String, notificationId: String) =
         notificationRepository.markNotificationRead(householdId, notificationId)
 
     /**
@@ -1645,7 +1645,7 @@ open class FirestoreRepository(
      * pero ningún caller llegó a invocarlo a través de la fachada —
      * `NotificationScreenModel.loadNotifications` ya lo dispara ahora.
      */
-    suspend fun purgeOldNotifications(householdId: String, all: List<NotificationResponse>, maxAgeMillis: Long = RETENTION_90_DAYS_MILLIS) =
+    open suspend fun purgeOldNotifications(householdId: String, all: List<NotificationResponse>, maxAgeMillis: Long = RETENTION_90_DAYS_MILLIS) =
         notificationRepository.purgeOldRead(householdId, all, maxAgeMillis)
 
     // ────────────────────────────────────────────────────────

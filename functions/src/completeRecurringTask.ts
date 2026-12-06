@@ -18,6 +18,7 @@ import { requireAuth, loadActiveMember, loadHouseholdTimezone, isTrustedMember }
 import { resolveCompletionOutcome } from "./penalty.js";
 import { resolveNextAssignmentDecision } from "./rules.js";
 import { clampTotalPoints } from "./points.js";
+import { checkRateLimit } from "./rateLimit.js";
 import { calculateNextDueDate, effectiveDueDateForTask } from "./completionHelpers.js";
 import { epochToLocalDate, compareLocalDate } from "./dates.js";
 import { withIdempotency } from "./idempotency.js";
@@ -58,6 +59,7 @@ export const completeRecurringTask = onCall<CompleteRecurringTaskRequest, Promis
   { region: REGION },
   async (request) => {
     const uid = requireAuth(request.auth?.uid);
+    checkRateLimit(uid);
     const { householdId, taskId, memberId, expectedLastCompletedDate, idempotencyKey } = request.data;
     if (!householdId || !taskId || !memberId) {
       throw new HttpsError("invalid-argument", "householdId/taskId/memberId son obligatorios");

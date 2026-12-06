@@ -6,10 +6,14 @@ import org.taskhub.network.FirestoreRepository
 import org.taskhub.network.models.AssignmentSlot
 import org.taskhub.network.models.HouseholdResponse
 import org.taskhub.network.models.MemberResponse
+import org.taskhub.network.models.MessageResponse
+import org.taskhub.network.models.NotificationResponse
+import org.taskhub.network.models.SpaceType
 import org.taskhub.network.models.Subtask
 import org.taskhub.network.models.TaskAssignmentResponse
 import org.taskhub.network.models.TaskHistoryResponse
 import org.taskhub.network.models.TaskResponse
+import org.taskhub.network.models.UserProfile
 import org.taskhub.storage.SettingsStore
 import org.taskhub.storage.TaskCache
 
@@ -27,7 +31,7 @@ import org.taskhub.storage.TaskCache
  * real si algún test los alcanzara, lo cual es la señal correcta de que ese
  * escenario no está cubierto por este doble.
  */
-class FakeFirestoreRepository(
+open class FakeFirestoreRepository(
     settingsStore: SettingsStore = SettingsStore(InMemorySettings())
 ) : FirestoreRepository(taskCache = TaskCache(InMemorySettings()), settingsStore = settingsStore) {
 
@@ -253,6 +257,116 @@ class FakeFirestoreRepository(
 
     override suspend fun deleteTask(householdId: String, taskId: String) {
         deleteTaskCalls += taskId
+    }
+
+    // ── Household operations (for HouseholdScreenModel tests) ──
+
+    var households: MutableMap<String, HouseholdResponse> = mutableMapOf("h1" to HouseholdResponse(id = "h1", name = "Hogar", inviteCode = "ABC123"))
+    var inviteCodeToHouseholdId: Map<String, String> = mapOf("ABC123" to "h1")
+    var currentUserMemberOf: Set<String> = emptySet()
+    var createHouseholdCalls = mutableListOf<String>()
+    var joinHouseholdCalls = mutableListOf<String>()
+    var leaveHouseholdCalls = mutableListOf<String>()
+    var deleteHouseholdCalls = mutableListOf<String>()
+
+    override suspend fun createHousehold(
+        name: String,
+        isPersonal: Boolean,
+        spaceType: SpaceType,
+        emoji: String?
+    ): HouseholdResponse {
+        createHouseholdCalls += name
+        val h = HouseholdResponse(id = "new-$name", name = name, inviteCode = "INV${name.take(3).uppercase()}", spaceType = spaceType, emoji = emoji)
+        households[h.id] = h
+        return h
+    }
+
+    override suspend fun joinHousehold(inviteCode: String): HouseholdResponse {
+        joinHouseholdCalls += inviteCode
+        val hid = inviteCodeToHouseholdId[inviteCode]
+            ?: throw org.taskhub.network.HouseholdRepository.InvalidInviteCodeException("Invalid code: $inviteCode")
+        return households[hid] ?: error("FakeFirestoreRepository: household $hid not found for invite $inviteCode")
+    }
+
+    override suspend fun isCurrentUserMember(householdId: String): Boolean =
+        householdId in currentUserMemberOf
+
+    // ── Chat / Messages (for HouseholdScreenModel tests) ──
+
+    var messages: MutableMap<String, List<MessageResponse>> = mutableMapOf()
+    var sendMessageCalls = mutableListOf<Triple<String, String, String>>()
+
+    override suspend fun getMessages(householdId: String, limit: Int?): List<MessageResponse> =
+        messages[householdId] ?: emptyList()
+
+    override suspend fun sendMessage(
+        householdId: String,
+        memberId: String,
+        authorName: String,
+        text: String
+    ): MessageResponse {
+        sendMessageCalls += Triple(householdId, memberId, text)
+        val msg = MessageResponse(id = "msg-${sendMessageCalls.size}", memberId = memberId, authorName = authorName, text = text)
+        val current = messages[householdId]?.toMutableList() ?: mutableListOf()
+        current.add(msg)
+        messages[householdId] = current
+        return msg
+    }
+
+    override suspend fun purgeOldMessages(
+        householdId: String,
+        all: List<MessageResponse>,
+        maxAgeMillis: Long
+    ) = Unit
+
+    // ── Notifications (for NotificationScreenModel tests) ──
+
+    var notifications: MutableMap<String, List<NotificationResponse>> = mutableMapOf()
+    var markAsReadCalls = mutableListOf<String>()
+
+    override suspend fun getNotifications(householdId: String, limit: Int?): List<NotificationResponse> =
+        notifications[householdId] ?: emptyList()
+
+    override suspend fun markNotificationRead(householdId: String, notificationId: String) {
+        markAsReadCalls += notificationId
+        val current = notifications[householdId]?.toMutableList() ?: return
+        val idx = current.indexOfFirst { it.id == notificationId }
+        if (idx >= 0) {
+            current[idx] = current[idx].copy(read = true)
+            notifications[householdId] = current
+        }
+    }
+
+    override suspend fun purgeOldNotifications(
+        householdId: String,
+        all: List<NotificationResponse>,
+        maxAgeMillis: Long
+    ) = Unit
+
+    // ── User profile (for ProfileScreenModel tests) ──
+
+    var userProfile: UserProfile? = null
+    var upsertProfileCalls = mutableListOf<String>()
+
+    override suspend fun getUserProfile(userId: String): UserProfile? = userProfile
+
+    override suspend fun upsertUserProfile(
+        userId: String,
+        displayName: String,
+        avatarUrl: String?,
+        avatarEmoji: String,
+        bio: String,
+        status: String
+    ) {
+        upsertProfileCalls += userId
+        userProfile = UserProfile(
+            id = userId,
+            displayName = displayName,
+            avatarUrl = avatarUrl,
+            avatarEmoji = avatarEmoji,
+            bio = bio,
+            status = status
+        )
     }
 }
 

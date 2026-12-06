@@ -18,6 +18,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { db, REGION } from "./admin.js";
 import { requireAuth, loadActiveMember, isTrustedMember } from "./auth.js";
 import { clampTotalPoints, MAX_PEER_TRANSFER_AMOUNT } from "./points.js";
+import { checkRateLimit } from "./rateLimit.js";
 import { withIdempotency } from "./idempotency.js";
 
 export interface DonatePointsRequest {
@@ -37,6 +38,7 @@ export const donatePoints = onCall<DonatePointsRequest, Promise<DonatePointsResp
   { region: REGION },
   async (request) => {
     const uid = requireAuth(request.auth?.uid);
+    checkRateLimit(uid);
     const { householdId, fromMemberId, toMemberId, amount, idempotencyKey } = request.data;
     if (!householdId || !fromMemberId || !toMemberId) {
       throw new HttpsError("invalid-argument", "householdId/fromMemberId/toMemberId son obligatorios");

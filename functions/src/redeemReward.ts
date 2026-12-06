@@ -16,6 +16,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { db, REGION } from "./admin.js";
 import { requireAuth, loadActiveMember } from "./auth.js";
 import { clampTotalPoints } from "./points.js";
+import { checkRateLimit } from "./rateLimit.js";
 import { withIdempotency } from "./idempotency.js";
 import { RewardDoc } from "./types.js";
 
@@ -37,6 +38,7 @@ export const redeemReward = onCall<RedeemRewardRequest, Promise<RedeemRewardResp
   { region: REGION },
   async (request) => {
     const uid = requireAuth(request.auth?.uid);
+    checkRateLimit(uid);
     const { householdId, rewardId, memberId, idempotencyKey } = request.data;
     if (!householdId || !rewardId || !memberId) {
       throw new HttpsError("invalid-argument", "householdId/rewardId/memberId son obligatorios");

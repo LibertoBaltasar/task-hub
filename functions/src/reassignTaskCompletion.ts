@@ -22,6 +22,7 @@ import { QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { db, REGION } from "./admin.js";
 import { requireAuth, requireTrusted, loadActiveMember } from "./auth.js";
 import { clampTotalPoints } from "./points.js";
+import { checkRateLimit } from "./rateLimit.js";
 import { TaskAssignmentDoc, TaskDoc, TaskHistoryDoc, MemberDoc } from "./types.js";
 
 export interface ReassignTaskCompletionRequest {
@@ -39,6 +40,7 @@ export const reassignTaskCompletion = onCall<ReassignTaskCompletionRequest, Prom
   { region: REGION },
   async (request) => {
     const uid = requireAuth(request.auth?.uid);
+    checkRateLimit(uid);
     const { householdId, taskId, newMemberId } = request.data;
     if (!householdId || !taskId || !newMemberId) {
       throw new HttpsError("invalid-argument", "householdId/taskId/newMemberId son obligatorios");

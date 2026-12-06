@@ -28,6 +28,7 @@ import { db, REGION } from "./admin.js";
 import { requireAuth, loadActiveMember, requireTrusted, loadHouseholdTimezone } from "./auth.js";
 import { calculateNextDueDate } from "./completionHelpers.js";
 import { clampTotalPoints } from "./points.js";
+import { checkRateLimit } from "./rateLimit.js";
 import { MemberDoc, TaskAssignmentDoc, TaskDoc, TaskHistoryDoc } from "./types.js";
 
 export interface UndoTaskCompletionRequest {
@@ -44,6 +45,7 @@ export const undoTaskCompletion = onCall<UndoTaskCompletionRequest, Promise<Undo
   { region: REGION },
   async (request) => {
     const uid = requireAuth(request.auth?.uid);
+    checkRateLimit(uid);
     const { householdId, taskId, completedAt } = request.data;
     if (!householdId || !taskId || completedAt === undefined || completedAt === null) {
       throw new HttpsError("invalid-argument", "householdId/taskId/completedAt son obligatorios");

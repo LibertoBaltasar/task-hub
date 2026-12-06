@@ -10,6 +10,7 @@ import { requireAuth, loadActiveMember, loadHouseholdTimezone, isTrustedMember }
 import { resolveCompletionOutcome } from "./penalty.js";
 import { resolveNextAssignmentDecision } from "./rules.js";
 import { clampTotalPoints } from "./points.js";
+import { checkRateLimit } from "./rateLimit.js";
 import { calculateNextDueDate, effectiveDueDateForAssignment } from "./completionHelpers.js";
 import { withIdempotency } from "./idempotency.js";
 import { TaskAssignmentDoc, TaskDoc } from "./types.js";
@@ -34,6 +35,7 @@ export const completeAssignment = onCall<CompleteAssignmentRequest, Promise<Comp
   { region: REGION },
   async (request) => {
     const uid = requireAuth(request.auth?.uid);
+    checkRateLimit(uid);
     const { householdId, taskId, assignmentId, idempotencyKey } = request.data;
     if (!householdId || !taskId || !assignmentId) {
       throw new HttpsError("invalid-argument", "householdId/taskId/assignmentId son obligatorios");

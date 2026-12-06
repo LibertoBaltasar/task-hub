@@ -67,7 +67,7 @@ class AccountDeletionCascadeException :
  *
  * Se registra como singleton en Koin para que HomeScreen y Ajustes compartan estado.
  */
-class GoogleAuthManager(
+open class GoogleAuthManager(
     private val repo: FirestoreRepository,
     private val settingsStore: SettingsStore,
     private val householdStore: HouseholdStore
@@ -455,7 +455,7 @@ class GoogleAuthManager(
      * sesión iniciada. Sirve para identificar los miembros creados por este
      * usuario en un hogar (member.userId).
      */
-    fun currentUserId(): String? = settingsStore.getGoogleUid() ?: repo.getLocalId()
+    open fun currentUserId(): String? = settingsStore.getGoogleUid() ?: repo.getLocalId()
 
     /** Intercambia el idToken de Google por credenciales de Firebase y restaura datos. */
     private suspend fun handleGoogleToken(googleIdToken: String) {
