@@ -20,6 +20,10 @@ import kotlinx.datetime.toLocalDateTime
  */
 object PointsRules {
 
+    /** @see `MAX_TOTAL_POINTS` en `functions/src/points.ts` — mismo valor. */
+    const val MAX_TOTAL_POINTS = 100000
+    const val MIN_TOTAL_POINTS = 0
+
     /** Tope semanal de puntos que un miembro puede DAR agradeciendo a otros. */
     const val WEEKLY_APPRECIATION_BUDGET = 50
     private const val WEEK_MILLIS = 7L * 24 * 60 * 60 * 1000
