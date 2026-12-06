@@ -334,6 +334,7 @@ object AppStrings {
             "household_error_deleting" to "No se pudo eliminar el espacio. Inténtalo de nuevo.",
             "household_error_deleting_cascade" to "No se pudieron borrar todos los datos del espacio. El espacio no se ha eliminado; puedes reintentarlo más tarde.",
             "household_error_leaving" to "No se pudo salir del espacio. Inténtalo de nuevo.",
+            "household_error_loading_home" to "Error al cargar la vista principal",
 
             // Mensajes genéricos por CATEGORÍA de fallo de red (ver
             // `network/ErrorCategory.kt`): se usan en vez del mensaje
@@ -540,6 +541,8 @@ object AppStrings {
             "home_empty_subtitle" to "Organiza las tareas del hogar y suma puntos en equipo.",
             "home_pending_count_summary" to "%1 tareas pendientes en %2 espacios",
             "home_my_spaces" to "Mis espacios",
+            "home_error_failed_households" to "No se pudieron cargar las tareas de {0} hogar(es)",
+            "home_error_failed_households_single" to "No se pudieron cargar las tareas de 1 hogar",
 
             // Detalle del espacio (HouseholdScreen.kt)
             "household_view_tasks_plain" to "Ver Tareas",
@@ -1060,6 +1063,7 @@ object AppStrings {
             "household_error_deleting" to "Couldn't delete the space. Please try again.",
             "household_error_deleting_cascade" to "We couldn't delete all the space's data. The space was not deleted; you can try again later.",
             "household_error_leaving" to "Couldn't leave the space. Please try again.",
+            "household_error_loading_home" to "Error loading home view",
 
             "error_no_connection" to "No internet connection. Check your connection and try again.",
             "error_gone_or_forbidden" to "This space no longer exists or you no longer have access to it.",
@@ -1251,6 +1255,8 @@ object AppStrings {
             "home_empty_subtitle" to "Organize household tasks and earn points as a team.",
             "home_pending_count_summary" to "%1 pending tasks across %2 spaces",
             "home_my_spaces" to "My spaces",
+            "home_error_failed_households" to "Could not load tasks for {0} household(s)",
+            "home_error_failed_households_single" to "Could not load tasks for 1 household",
 
             // Space detail (HouseholdScreen.kt)
             "household_view_tasks_plain" to "View Tasks",

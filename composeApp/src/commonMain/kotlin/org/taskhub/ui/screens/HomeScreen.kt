@@ -276,6 +276,31 @@ class HomeScreen : Screen {
                         }
                     }
 
+                    // Banner: aviso de hogares cuyas tareas no se pudieron cargar
+                    if (uiState.failedHouseholdIds.isNotEmpty()) {
+                        item(key = "failed_households_banner") {
+                            val count = uiState.failedHouseholdIds.size
+                            val message = if (count == 1) {
+                                s("home_error_failed_households_single")
+                            } else {
+                                s("home_error_failed_households").replace("{0}", count.toString())
+                            }
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        }
+                    }
+
                     item { Spacer(Modifier.height(80.dp)) }
 
                     // Banner de anuncios (preparado; deshabilitado por defecto).

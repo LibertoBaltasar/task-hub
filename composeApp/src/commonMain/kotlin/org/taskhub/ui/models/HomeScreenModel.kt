@@ -124,7 +124,8 @@ class HomeScreenModel(
                 _uiState.value = HomeScreenUiState(
                     isLoading = false,
                     householdTasks = sorted.groupBy({ it.first }, { it.second }),
-                    pendingCount = sorted.size
+                    pendingCount = sorted.size,
+                    failedHouseholdIds = failedHouseholdIds
                 )
             } catch (e: CancellationException) {
                 // Relanzar: si no, una loadAllTasks() más reciente que ya canceló
@@ -238,7 +239,8 @@ class HomeScreenModel(
         val isLoading: Boolean = true,
         val householdTasks: Map<String, List<TaskResponse>> = emptyMap(),
         val pendingCount: Int = 0,
-        val error: String? = null
+        val error: String? = null,
+        val failedHouseholdIds: Set<String> = emptySet()
     )
 }
 
