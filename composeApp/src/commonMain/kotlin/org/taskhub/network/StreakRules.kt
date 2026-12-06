@@ -1,5 +1,6 @@
 package org.taskhub.network
 
+import kotlinx.datetime.Clock
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
@@ -7,6 +8,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
+import org.taskhub.network.models.MemberResponse
 
 /**
  * Cálculo puro de racha (días consecutivos completando alguna tarea),
@@ -55,5 +57,21 @@ object StreakRules {
         }
         val newBest = maxOf(newStreak, bestStreak)
         return StreakUpdate(currentStreak = newStreak, bestStreak = newBest, lastStreakDate = todayEpoch)
+    }
+
+    /**
+     * Conveniencia que computa [today] y [tz] automáticamente desde [member].
+     * Ver [nextStreak] para la lógica pura subyacente.
+     */
+    fun nextStreak(member: MemberResponse): StreakUpdate? {
+        val tz = TimeZone.currentSystemDefault()
+        val today = Clock.System.now().toLocalDateTime(tz).date
+        return nextStreak(
+            lastStreakDateEpoch = member.lastStreakDate,
+            currentStreak = member.currentStreak,
+            bestStreak = member.bestStreak,
+            today = today,
+            tz = tz
+        )
     }
 }

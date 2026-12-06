@@ -104,7 +104,6 @@ private fun localizedDayName(dayOfWeek: DayOfWeek, lang: String): String = when 
     DayOfWeek.FRIDAY -> AppStrings.get("recurrence_day_friday", lang)
     DayOfWeek.SATURDAY -> AppStrings.get("recurrence_day_saturday", lang)
     DayOfWeek.SUNDAY -> AppStrings.get("recurrence_day_sunday", lang)
-    else -> ""
 }
 
 // ────────────────────────────────────────────────────────────

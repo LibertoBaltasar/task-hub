@@ -9,13 +9,9 @@ package org.taskhub.network
 
 import io.ktor.client.*
 import io.ktor.client.call.*
-import io.ktor.client.plugins.*
-import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
-import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.statement.*
 import io.ktor.http.*
-import io.ktor.serialization.kotlinx.json.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,18 +21,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.Clock
 // NOTA: FormDataContent/Parameters (refresh de token) y errorParsingJson/HttpClient
 // ahora viven en FirestoreClient (ver fase 1 del refactor, docs/refactor-arquitectura-2026-08-31.md).
-import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.DayOfWeek
-import kotlinx.datetime.Instant
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.minus
-import kotlinx.datetime.plus
-import kotlinx.datetime.todayIn
-import kotlinx.datetime.toInstant
-import kotlinx.datetime.toLocalDateTime
-import kotlinx.serialization.json.Json
 import kotlin.uuid.Uuid
 import org.taskhub.network.models.HouseholdResponse
 import org.taskhub.network.models.MemberResponse
@@ -64,7 +48,6 @@ import org.taskhub.storage.HouseholdStore
 import org.taskhub.storage.SavedHousehold
 import org.taskhub.storage.SettingsStore
 import org.taskhub.storage.TaskCache
-import org.taskhub.platform.secureRandomInt
 import org.taskhub.platform.logAnalyticsEvent
 import org.taskhub.platform.AppLog
 import org.taskhub.ui.i18n.AppStrings
@@ -277,8 +260,8 @@ open class FirestoreRepository(
             "updatedAt" to FirestoreValue(integerValue = Clock.System.now().toEpochMilliseconds().toString())
         )
         client.patch("$baseUrl/users/$uid") {
-            withAuth()
-            updateMaskFieldPaths("householdIds", "updatedAt")
+            with(firestoreClient) { withAuth() }
+            with(firestoreClient) { updateMaskFieldPaths("householdIds", "updatedAt") }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }
@@ -297,8 +280,8 @@ open class FirestoreRepository(
             "fcmTokenUpdatedAt" to FirestoreValue(integerValue = Clock.System.now().toEpochMilliseconds().toString())
         )
         client.patch("$baseUrl/users/$uid") {
-            withAuth()
-            updateMaskFieldPaths("fcmToken", "fcmTokenUpdatedAt")
+            with(firestoreClient) { withAuth() }
+            with(firestoreClient) { updateMaskFieldPaths("fcmToken", "fcmTokenUpdatedAt") }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }
@@ -318,8 +301,8 @@ open class FirestoreRepository(
             "fcmTokenUpdatedAt" to FirestoreValue(integerValue = Clock.System.now().toEpochMilliseconds().toString())
         )
         client.patch("$baseUrl/users/$uid") {
-            withAuth()
-            updateMaskFieldPaths("fcmToken", "fcmTokenUpdatedAt")
+            with(firestoreClient) { withAuth() }
+            with(firestoreClient) { updateMaskFieldPaths("fcmToken", "fcmTokenUpdatedAt") }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }
@@ -342,7 +325,7 @@ open class FirestoreRepository(
      */
     suspend fun loadUserHouseholds(uid: String): List<String> = orDefault(emptyList()) {
         val response: FirestoreDocumentResponse = client.getWithRetry("$baseUrl/users/$uid") {
-            withAuth()
+            with(firestoreClient) { withAuth() }
         }.body()
         response.fields["householdIds"]?.arrayValue?.values
             ?.mapNotNull { it.stringValue }
@@ -390,19 +373,9 @@ open class FirestoreRepository(
         }
     }
 
-    /**
-     * Ver [FirestoreClient.withAuth]/[FirestoreClient.updateMaskFieldPaths] —
-     * delegados tal cual (wrappers para no tocar los ~60 call-sites internos
-     * de este archivo que ya invocan `withAuth()`/`updateMaskFieldPaths(...)`
-     * a secas dentro de un bloque `client.get/post/patch/delete { ... }`).
-     */
-    private suspend fun HttpRequestBuilder.withAuth() = with(firestoreClient) { withAuth() }
-
-    private fun HttpRequestBuilder.updateMaskFieldPaths(vararg fields: String) =
-        with(firestoreClient) { updateMaskFieldPaths(*fields) }
-
-    private fun HttpRequestBuilder.updateMaskFieldPaths(fields: Collection<String>) =
-        with(firestoreClient) { updateMaskFieldPaths(fields) }
+    // Wrappers withAuth/updateMaskFieldPaths eliminados — ahora se usa
+    // with(firestoreClient) { withAuth() } / with(firestoreClient) { updateMaskFieldPaths(...) }
+    // directamente en cada call-site.
 
     /**
      * Panel v16 (2026-09-24, hallazgo I7): las funciones `anonymizeMember*`
@@ -515,7 +488,7 @@ open class FirestoreRepository(
         // con el resto del cascade-delete.
         try {
             val household = getHousehold(householdId)
-            client.delete("$baseUrl/invites/${household.inviteCode}") { withAuth() }
+            client.delete("$baseUrl/invites/${household.inviteCode}") { with(firestoreClient) { withAuth() } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -578,7 +551,7 @@ open class FirestoreRepository(
         }
 
         client.delete(householdUrl) {
-            withAuth()
+            with(firestoreClient) { withAuth() }
         }
         taskCache.clearHousehold(householdId)
         memberRepository.invalidateCurrentMember(householdId)
@@ -594,8 +567,8 @@ open class FirestoreRepository(
      * sola petición.
      */
     private suspend fun listDocumentIds(collectionUrl: String): List<String> =
-        client.listAllDocuments(collectionUrl) { withAuth() }
-            .map { extractDocId(it.name, "deleteHousehold") }
+        client.listAllDocuments(collectionUrl) { with(firestoreClient) { withAuth() } }
+            .map { firestoreClient.extractDocId(it.name, "deleteHousehold") }
 
     /**
      * Borra todos los documentos de una colección PLANA (sin subcolecciones
@@ -629,7 +602,7 @@ open class FirestoreRepository(
                 async {
                     limiter.withPermit {
                         try {
-                            client.delete("$collectionUrl/$id") { withAuth() }
+                            client.delete("$collectionUrl/$id") { with(firestoreClient) { withAuth() } }
                             true
                         } catch (e: CancellationException) {
                             throw e
@@ -748,7 +721,7 @@ open class FirestoreRepository(
         toDelete.forEach { member ->
             try {
                 client.delete("$baseUrl/households/$householdId/members/${member.id}") {
-                    withAuth()
+                    with(firestoreClient) { withAuth() }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1763,10 +1736,6 @@ open class FirestoreRepository(
     // ────────────────────────────────────────────────────────
     //  Helpers
     // ────────────────────────────────────────────────────────
-
-    /** Ver [FirestoreClient.extractDocId] — delegado tal cual, mismo motivo que [withAuth]. */
-    private fun extractDocId(resourceName: String, operation: String): String =
-        firestoreClient.extractDocId(resourceName, operation)
 
     companion object {
         /** Firebase Web API Key for task-hub-62f98 (Firebase Console → Project Settings → General). */

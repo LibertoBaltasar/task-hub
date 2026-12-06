@@ -24,7 +24,6 @@ internal fun localizedDayNameAbbr(dayOfWeek: DayOfWeek, lang: String): String = 
     DayOfWeek.FRIDAY -> AppStrings.get("day_abbr_friday", lang)
     DayOfWeek.SATURDAY -> AppStrings.get("day_abbr_saturday", lang)
     DayOfWeek.SUNDAY -> AppStrings.get("day_abbr_sunday", lang)
-    else -> ""
 }
 
 /** Abreviatura de 3 letras del mes en [lang] (p.ej. "ene"/"Jan"). */
@@ -41,7 +40,6 @@ internal fun localizedMonthAbbr(month: Month, lang: String): String = when (mont
     Month.OCTOBER -> AppStrings.get("month_abbr_october", lang)
     Month.NOVEMBER -> AppStrings.get("month_abbr_november", lang)
     Month.DECEMBER -> AppStrings.get("month_abbr_december", lang)
-    else -> ""
 }
 
 /**
@@ -60,4 +58,18 @@ internal fun formatFriendlyDate(epochMillis: Long, lang: String): String {
         daysDiff in (-6..-1) || daysDiff in (2..6) -> localizedDayNameAbbr(date.dayOfWeek, lang)
         else -> "${date.dayOfMonth} ${localizedMonthAbbr(date.month, lang)}"
     }
+}
+
+/**
+ * Formatted date-time string: "DD/MM HH:mm" in the current system timezone.
+ */
+fun formatDateTime(epochMillis: Long): String {
+    if (epochMillis <= 0) return ""
+    val instant = kotlinx.datetime.Instant.fromEpochMilliseconds(epochMillis)
+    val local = instant.toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault())
+    val month = local.monthNumber.toString().padStart(2, '0')
+    val day = local.dayOfMonth.toString().padStart(2, '0')
+    val hour = local.hour.toString().padStart(2, '0')
+    val min = local.minute.toString().padStart(2, '0')
+    return "$day/$month ${hour}:${min}"
 }

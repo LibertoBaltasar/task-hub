@@ -61,14 +61,6 @@ class TaskRepository(
 ) {
     private val client = firestoreClient.client
 
-    private suspend fun HttpRequestBuilder.withAuth() = with(firestoreClient) { withAuth() }
-    private fun HttpRequestBuilder.updateMaskFieldPaths(vararg fields: String) =
-        with(firestoreClient) { updateMaskFieldPaths(*fields) }
-    private fun HttpRequestBuilder.updateMaskFieldPaths(fields: Collection<String>) =
-        with(firestoreClient) { updateMaskFieldPaths(fields) }
-    private fun extractDocId(resourceName: String, operation: String): String =
-        firestoreClient.extractDocId(resourceName, operation)
-
     /**
      * Panel v17 (hallazgo CRÍTICO de rendimiento): [getAllAssignments] hacía
      * una petición HTTP por tarea, todas lanzadas a la vez sin límite — un
@@ -78,6 +70,15 @@ class TaskRepository(
      * para acotar la concurrencia sin serializar del todo.
      */
     private val getAllAssignmentsSemaphore = Semaphore(4)
+
+    /**
+     * Acota a 5 las PATCH concurrentes al anonimizar taskHistory o
+     * comentarios de tarea — mismo patrón que
+     * [getAllAssignmentsSemaphore] pero para las rutas best-effort
+     * de anonimización ([anonymizeMemberTaskHistory] y el bucle
+     * interno de [anonymizeMemberComments]).
+     */
+    private val anonymizeSemaphore = Semaphore(5)
 
     // ────────────────────────────────────────────────────────
     //  Serialización compartida entre createTask/updateTask
@@ -237,12 +238,12 @@ class TaskRepository(
         }
 
         val response: FirestoreDocumentResponse = client.post("$baseUrl/households/$householdId/tasks") {
-            withAuth()
+            with(firestoreClient) { withAuth() }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }.body()
 
-        val id = extractDocId(response.name, "createTask")
+        val id = firestoreClient.extractDocId(response.name, "createTask")
         taskCache.clearTasks(householdId)
         return TaskResponse(
             id = id, householdId = householdId, createdBy = createdBy,
@@ -269,7 +270,7 @@ class TaskRepository(
     suspend fun getTasks(householdId: String): List<TaskResponse> {
         return try {
             val documents = client.listAllDocuments("$baseUrl/households/$householdId/tasks") {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
 
             val tasks = documents.map { toTaskResponse(it, householdId) }
@@ -290,7 +291,7 @@ class TaskRepository(
     /** Get a single task by id. Used where only one task is needed (avoids an N+1 full-list fetch). */
     suspend fun getTask(householdId: String, taskId: String): TaskResponse {
         val response: FirestoreDocumentResponse = client.getWithRetry("$baseUrl/households/$householdId/tasks/$taskId") {
-            withAuth()
+            with(firestoreClient) { withAuth() }
         }.body()
         return toTaskResponse(response, householdId)
     }
@@ -320,7 +321,7 @@ class TaskRepository(
     suspend fun getTaskHistory(householdId: String): List<TaskHistoryResponse> {
         return try {
             val documents = client.listAllDocuments("$baseUrl/households/$householdId/taskHistory") {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
             val history = documents.map { doc -> FirestoreParsers.toTaskHistoryResponse(doc) }
             taskCache.cacheTaskHistory(householdId, history)
@@ -365,7 +366,7 @@ class TaskRepository(
         for (record in stale) {
             try {
                 client.delete("$baseUrl/households/$householdId/taskHistory/${record.id}") {
-                    withAuth()
+                    with(firestoreClient) { withAuth() }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -409,12 +410,12 @@ class TaskRepository(
             val response: FirestoreDocumentResponse = client.post(
                 "$baseUrl/households/$householdId/tasks/$taskId/assignments"
             ) {
-                withAuth()
+                with(firestoreClient) { withAuth() }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }.body()
 
-            val id = extractDocId(response.name, "assignTask")
+            val id = firestoreClient.extractDocId(response.name, "assignTask")
             results.add(TaskAssignmentResponse(
                 id = id, taskId = taskId, memberId = memberId,
                 mandatory = mandatory, dueDate = dueDate, status = "assigned",
@@ -473,7 +474,7 @@ class TaskRepository(
             val documents = client.listAllDocuments(
                 "$baseUrl/households/$householdId/tasks/$taskId/assignments"
             ) {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
             val assignments = documents.map { toTaskAssignmentResponse(it, taskId) }
             taskCache.cacheAssignments(householdId, taskId, assignments)
@@ -517,7 +518,7 @@ class TaskRepository(
         assignments.forEach { assignment ->
             try {
                 client.delete("$baseUrl/households/$householdId/tasks/$taskId/assignments/${assignment.id}") {
-                    withAuth()
+                    with(firestoreClient) { withAuth() }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -626,8 +627,8 @@ class TaskRepository(
         // (mismo motivo que [FirestoreRepository.completeTask]).
         try {
             client.patch("$baseUrl/households/$householdId/tasks/$taskId") {
-                withAuth()
-                updateMaskFieldPaths("assignmentRotation")
+                with(firestoreClient) { withAuth() }
+                with(firestoreClient) { updateMaskFieldPaths("assignmentRotation") }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }
@@ -659,8 +660,8 @@ class TaskRepository(
             client.patch(
                 "$baseUrl/households/$householdId/tasks/$taskId/assignments/$assignmentId"
             ) {
-                withAuth()
-                updateMaskFieldPaths("googleEventId")
+                with(firestoreClient) { withAuth() }
+                with(firestoreClient) { updateMaskFieldPaths("googleEventId") }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }
@@ -781,11 +782,11 @@ class TaskRepository(
         // entre intentos porque no depende del documento leído.
         val docUrl = "$baseUrl/households/$householdId/tasks/$taskId"
         repeat(FirestoreClient.OPTIMISTIC_WRITE_MAX_RETRIES) { attempt ->
-            val current: FirestoreDocumentResponse = client.getWithRetry(docUrl) { withAuth() }.body()
+            val current: FirestoreDocumentResponse = client.getWithRetry(docUrl) { with(firestoreClient) { withAuth() } }.body()
             try {
                 client.patch(docUrl) {
-                    withAuth()
-                    updateMaskFieldPaths(fields.keys)
+                    with(firestoreClient) { withAuth() }
+                    with(firestoreClient) { updateMaskFieldPaths(fields.keys) }
                     current.updateTime?.let { parameter("currentDocument.updateTime", it) }
                     contentType(ContentType.Application.Json)
                     setBody(FirestoreDocument(fields))
@@ -849,13 +850,13 @@ class TaskRepository(
     ) {
         val docUrl = "$baseUrl/households/$householdId/tasks/$taskId"
         repeat(FirestoreClient.OPTIMISTIC_WRITE_MAX_RETRIES) { attempt ->
-            val current: FirestoreDocumentResponse = client.getWithRetry(docUrl) { withAuth() }.body()
+            val current: FirestoreDocumentResponse = client.getWithRetry(docUrl) { with(firestoreClient) { withAuth() } }.body()
             val updatedSubtasks = transform(toTaskResponse(current, householdId).subtasks)
             val fields = mapOf("subtasks" to subtasksField(updatedSubtasks))
             try {
                 client.patch(docUrl) {
-                    withAuth()
-                    updateMaskFieldPaths("subtasks")
+                    with(firestoreClient) { withAuth() }
+                    with(firestoreClient) { updateMaskFieldPaths("subtasks") }
                     current.updateTime?.let { parameter("currentDocument.updateTime", it) }
                     contentType(ContentType.Application.Json)
                     setBody(FirestoreDocument(fields))
@@ -888,7 +889,7 @@ class TaskRepository(
         // [updateAssignmentRotation].
         try {
             client.delete("$baseUrl/households/$householdId/tasks/$taskId") {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
         } finally {
             taskCache.clearTasks(householdId)
@@ -926,12 +927,12 @@ class TaskRepository(
         val response: FirestoreDocumentResponse = client.post(
             "$baseUrl/households/$householdId/tasks/$taskId/comments"
         ) {
-            withAuth()
+            with(firestoreClient) { withAuth() }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }.body()
 
-        val id = extractDocId(response.name, "addComment")
+        val id = firestoreClient.extractDocId(response.name, "addComment")
         return CommentResponse(id, authorName, text, now, memberId)
     }
 
@@ -943,7 +944,7 @@ class TaskRepository(
         val documents = client.listAllDocuments(
             "$baseUrl/households/$householdId/tasks/$taskId/comments"
         ) {
-            withAuth()
+            with(firestoreClient) { withAuth() }
         }
 
         return documents.map { doc -> toCommentResponse(doc) }
@@ -989,27 +990,34 @@ class TaskRepository(
                         AppLog.e("TaskRepository", "anonymizeMemberComments: getComments failed for taskId=${task.id}", e)
                         return@async false
                     }
-                    var allOk = true
-                    comments.filter { it.memberId in memberIds }.forEach { comment ->
-                        try {
-                            client.patch(
-                                "$baseUrl/households/$householdId/tasks/${task.id}/comments/${comment.id}"
-                            ) {
-                                withAuth()
-                                updateMaskFieldPaths("authorName")
-                                contentType(ContentType.Application.Json)
-                                setBody(FirestoreDocument(mapOf("authorName" to FirestoreValue(stringValue = anonymizedName))))
+                    val toAnonymize = comments.filter { it.memberId in memberIds }
+                    if (toAnonymize.isEmpty()) return@async true
+                    coroutineScope {
+                        toAnonymize.map { comment ->
+                            async {
+                                anonymizeSemaphore.withPermit {
+                                    try {
+                                        client.patch(
+                                            "$baseUrl/households/$householdId/tasks/${task.id}/comments/${comment.id}"
+                                        ) {
+                                            with(firestoreClient) { withAuth() }
+                                            with(firestoreClient) { updateMaskFieldPaths("authorName") }
+                                            contentType(ContentType.Application.Json)
+                                            setBody(FirestoreDocument(mapOf("authorName" to FirestoreValue(stringValue = anonymizedName))))
+                                        }
+                                        true
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        AppLog.e("TaskRepository", "anonymizeMemberComments: patch failed for taskId=${task.id}, commentId=${comment.id}", e)
+                                        // Se prioriza anonimizar el resto de comentarios
+                                        // (best-effort), pero el fallo se acumula — ver KDoc arriba.
+                                        false
+                                    }
+                                }
                             }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            AppLog.e("TaskRepository", "anonymizeMemberComments: patch failed for taskId=${task.id}, commentId=${comment.id}", e)
-                            // Se prioriza anonimizar el resto de comentarios
-                            // (best-effort), pero el fallo se acumula — ver KDoc arriba.
-                            allOk = false
-                        }
+                        }.awaitAll().all { it }
                     }
-                    allOk
                 }
             }.awaitAll().all { it }
         }
@@ -1042,23 +1050,31 @@ class TaskRepository(
             AppLog.e("TaskRepository", "anonymizeMemberTaskHistory: getTaskHistory failed for householdId=$householdId", e)
             return false
         }
-        var allOk = true
-        history.filter { it.memberId in memberIds }.forEach { record ->
-            try {
-                client.patch("$baseUrl/households/$householdId/taskHistory/${record.id}") {
-                    withAuth()
-                    updateMaskFieldPaths("memberId")
-                    contentType(ContentType.Application.Json)
-                    setBody(FirestoreDocument(mapOf("memberId" to FirestoreValue(stringValue = anonymizedMemberId))))
+        val toAnonymize = history.filter { it.memberId in memberIds }
+        if (toAnonymize.isEmpty()) return true
+        val allOk = coroutineScope {
+            toAnonymize.map { record ->
+                async {
+                    anonymizeSemaphore.withPermit {
+                        try {
+                            client.patch("$baseUrl/households/$householdId/taskHistory/${record.id}") {
+                                with(firestoreClient) { withAuth() }
+                                with(firestoreClient) { updateMaskFieldPaths("memberId") }
+                                contentType(ContentType.Application.Json)
+                                setBody(FirestoreDocument(mapOf("memberId" to FirestoreValue(stringValue = anonymizedMemberId))))
+                            }
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AppLog.e("TaskRepository", "anonymizeMemberTaskHistory: patch failed for householdId=$householdId, recordId=${record.id}", e)
+                            // Se prioriza anonimizar el resto del historial (best-effort),
+                            // pero el fallo se acumula en el resultado — ver KDoc arriba.
+                            false
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.e("TaskRepository", "anonymizeMemberTaskHistory: patch failed for householdId=$householdId, recordId=${record.id}", e)
-                // Se prioriza anonimizar el resto del historial (best-effort),
-                // pero el fallo se acumula en el resultado — ver KDoc arriba.
-                allOk = false
-            }
+            }.awaitAll().all { it }
         }
         taskCache.clearTaskHistory(householdId)
         return allOk

@@ -11,6 +11,7 @@ import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.Clock
 import org.taskhub.network.models.NotificationResponse
+import org.taskhub.platform.AppLog
 import org.taskhub.storage.TaskCache
 
 /**
@@ -36,12 +37,6 @@ class NotificationRepository(
     private val taskCache: TaskCache
 ) {
     private val client = firestoreClient.client
-
-    private suspend fun HttpRequestBuilder.withAuth() = with(firestoreClient) { withAuth() }
-    private fun HttpRequestBuilder.updateMaskFieldPaths(vararg fields: String) =
-        with(firestoreClient) { updateMaskFieldPaths(*fields) }
-    private fun extractDocId(resourceName: String, operation: String): String =
-        firestoreClient.extractDocId(resourceName, operation)
 
     /**
      * Crea un documento de notificación para un miembro. Requiere auth (escritura).
@@ -94,12 +89,12 @@ class NotificationRepository(
         val response: FirestoreDocumentResponse = client.post(
             "$baseUrl/households/$householdId/notifications"
         ) {
-            withAuth()
+            with(firestoreClient) { withAuth() }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }.body()
 
-        val id = extractDocId(response.name, "createNotification")
+        val id = firestoreClient.extractDocId(response.name, "createNotification")
         taskCache.clearNotifications(householdId)
         return NotificationResponse(
             id, memberId, taskId, title, message, now, read = false,
@@ -138,14 +133,18 @@ class NotificationRepository(
                 limit = limit,
                 orderBy = if (limit != null) "createdAt desc" else null
             ) {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
             val notifications = documents.map { doc -> FirestoreParsers.toNotificationResponse(doc) }
             taskCache.cacheNotifications(householdId, notifications)
             notifications
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: FirestoreException) {
+            AppLog.w("NotificationRepository", "getNotifications failed for householdId=$householdId, falling back to cache", e)
+            taskCache.getCachedNotifications(householdId) ?: emptyList()
+        } catch (e: Exception) {
+            AppLog.e("NotificationRepository", "getNotifications failed for householdId=$householdId, falling back to cache", e)
             taskCache.getCachedNotifications(householdId) ?: emptyList()
         }
     }
@@ -163,8 +162,8 @@ class NotificationRepository(
             client.patch(
                 "$baseUrl/households/$householdId/notifications/$notificationId"
             ) {
-                withAuth()
-                updateMaskFieldPaths("read")
+                with(firestoreClient) { withAuth() }
+                with(firestoreClient) { updateMaskFieldPaths("read") }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }
@@ -191,11 +190,15 @@ class NotificationRepository(
         for (n in stale) {
             try {
                 client.delete("$baseUrl/households/$householdId/notifications/${n.id}") {
-                    withAuth()
+                    with(firestoreClient) { withAuth() }
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: FirestoreException) {
+                AppLog.w("NotificationRepository", "purgeOldRead: delete failed for notificationId=${n.id}", e)
+                // Best-effort, ver KDoc de la función.
+            } catch (e: Exception) {
+                AppLog.e("NotificationRepository", "purgeOldRead: delete failed for notificationId=${n.id}", e)
                 // Best-effort, ver KDoc de la función.
             }
         }

@@ -9,9 +9,15 @@ import io.ktor.client.call.*
 import io.ktor.client.request.*
 import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.Clock
 import org.taskhub.network.models.RewardRedemption
 import org.taskhub.network.models.RewardResponse
+import org.taskhub.platform.AppLog
 import org.taskhub.storage.TaskCache
 
 /**
@@ -36,9 +42,12 @@ class RewardsRepository(
 ) {
     private val client = firestoreClient.client
 
-    private suspend fun HttpRequestBuilder.withAuth() = with(firestoreClient) { withAuth() }
-    private fun extractDocId(resourceName: String, operation: String): String =
-        firestoreClient.extractDocId(resourceName, operation)
+    /**
+     * Acota a 5 las PATCH concurrentes al anonimizar rewardRedemptions
+     * — mismo patrón que [org.taskhub.network.HouseholdRepository.anonymizeSemaphore]
+     * para las rutas best-effort de anonimización de este repositorio.
+     */
+    private val anonymizeSemaphore = Semaphore(5)
 
     /**
      * Lista todas las recompensas de un hogar. Cache-first ante fallo (ronda
@@ -53,14 +62,18 @@ class RewardsRepository(
             val documents = client.listAllDocuments(
                 "$baseUrl/households/$householdId/rewards"
             ) {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
             val rewards = documents.map { doc -> FirestoreParsers.toRewardResponse(doc, householdId) }
             taskCache.cacheRewards(householdId, rewards)
             rewards
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: FirestoreException) {
+            AppLog.w("RewardsRepository", "getRewards failed for householdId=$householdId, falling back to cache", e)
+            taskCache.getCachedRewards(householdId) ?: emptyList()
+        } catch (e: Exception) {
+            AppLog.e("RewardsRepository", "getRewards failed for householdId=$householdId, falling back to cache", e)
             taskCache.getCachedRewards(householdId) ?: emptyList()
         }
     }
@@ -94,7 +107,7 @@ class RewardsRepository(
             response = client.post(
                 "$baseUrl/households/$householdId/rewards"
             ) {
-                withAuth()
+                with(firestoreClient) { withAuth() }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }.body()
@@ -102,7 +115,7 @@ class RewardsRepository(
             taskCache.clearRewards(householdId)
         }
 
-        val id = extractDocId(response.name, "createReward")
+        val id = firestoreClient.extractDocId(response.name, "createReward")
         return RewardResponse(id, householdId, title, description, cost, icon, createdBy, now)
     }
 
@@ -110,7 +123,7 @@ class RewardsRepository(
     suspend fun deleteReward(householdId: String, rewardId: String) {
         try {
             client.delete("$baseUrl/households/$householdId/rewards/$rewardId") {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
         } finally {
             taskCache.clearRewards(householdId)
@@ -126,14 +139,18 @@ class RewardsRepository(
             val documents = client.listAllDocuments(
                 "$baseUrl/households/$householdId/rewardRedemptions"
             ) {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
             val redemptions = documents.map { doc -> FirestoreParsers.toRewardRedemption(doc) }
             taskCache.cacheRewardRedemptions(householdId, redemptions)
             redemptions
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: FirestoreException) {
+            AppLog.w("RewardsRepository", "getRewardRedemptions failed for householdId=$householdId, falling back to cache", e)
+            taskCache.getCachedRewardRedemptions(householdId) ?: emptyList()
+        } catch (e: Exception) {
+            AppLog.e("RewardsRepository", "getRewardRedemptions failed for householdId=$householdId, falling back to cache", e)
             taskCache.getCachedRewardRedemptions(householdId) ?: emptyList()
         }
     }
@@ -154,25 +171,43 @@ class RewardsRepository(
             getRewardRedemptions(householdId)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: FirestoreException) {
+            AppLog.w("RewardsRepository", "anonymizeMemberRedemptions: getRewardRedemptions failed for householdId=$householdId", e)
+            return false
+        } catch (e: Exception) {
+            AppLog.e("RewardsRepository", "anonymizeMemberRedemptions: getRewardRedemptions failed for householdId=$householdId", e)
             return false
         }
-        var allOk = true
-        redemptions.filter { it.memberId in memberIds }.forEach { redemption ->
-            try {
-                client.patch("$baseUrl/households/$householdId/rewardRedemptions/${redemption.id}") {
-                    withAuth()
-                    with(firestoreClient) { updateMaskFieldPaths("memberId") }
-                    contentType(ContentType.Application.Json)
-                    setBody(FirestoreDocument(mapOf("memberId" to FirestoreValue(stringValue = anonymizedMemberId))))
+        val toAnonymize = redemptions.filter { it.memberId in memberIds }
+        if (toAnonymize.isEmpty()) return true
+        val allOk = coroutineScope {
+            toAnonymize.map { redemption ->
+                async {
+                    anonymizeSemaphore.withPermit {
+                        try {
+                            client.patch("$baseUrl/households/$householdId/rewardRedemptions/${redemption.id}") {
+                                with(firestoreClient) { withAuth() }
+                                with(firestoreClient) { updateMaskFieldPaths("memberId") }
+                                contentType(ContentType.Application.Json)
+                                setBody(FirestoreDocument(mapOf("memberId" to FirestoreValue(stringValue = anonymizedMemberId))))
+                            }
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: FirestoreException) {
+                            AppLog.w("RewardsRepository", "anonymizeMemberRedemptions: patch failed for redemptionId=${redemption.id}", e)
+                            // Se prioriza anonimizar el resto de canjes (best-effort),
+                            // pero el fallo se acumula en el resultado — ver KDoc arriba.
+                            false
+                        } catch (e: Exception) {
+                            AppLog.e("RewardsRepository", "anonymizeMemberRedemptions: patch failed for redemptionId=${redemption.id}", e)
+                            // Se prioriza anonimizar el resto de canjes (best-effort),
+                            // pero el fallo se acumula en el resultado — ver KDoc arriba.
+                            false
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Se prioriza anonimizar el resto de canjes (best-effort),
-                // pero el fallo se acumula en el resultado — ver KDoc arriba.
-                allOk = false
-            }
+            }.awaitAll().all { it }
         }
         taskCache.clearRewardRedemptions(householdId)
         return allOk

@@ -634,7 +634,9 @@ service cloud.firestore {
              .hasAny(['status', 'completedAt', 'pointsAwarded', 'onTime', 'memberId']);
     }
     match /households/{hid}/tasks/{tid}/comments/{cid} {
-      allow read, write: if isMember(hid) || isOwner(hid);
+      allow read, create: if isMember(hid) || isOwner(hid);
+      allow update, delete: if isTrusted(hid)
+        || (isMember(hid) && resource.data.memberId == request.auth.uid);
     }
     // El historial es el registro de auditoría de puntos/estadísticas. v9
     // (big bang, ver cabecera): `create`/`update` desde el cliente se

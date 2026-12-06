@@ -47,23 +47,35 @@ import org.taskhub.network.models.TaskAssignmentResponse
 import org.taskhub.network.models.MemberResponse
 import org.taskhub.ui.models.*
 import org.taskhub.ui.components.AchievementToast
-import org.taskhub.ui.components.AnimatedCheckmark
 import org.taskhub.ui.components.AnimatedCounter
+import org.taskhub.ui.components.AssignmentCard
+import org.taskhub.ui.components.CalendarSyncStatus
+import org.taskhub.ui.components.CalendarSyncStatusCard
 import org.taskhub.ui.components.BadgeTone
-import org.taskhub.ui.components.ConfettiOverlay
+import org.taskhub.ui.components.ChangeCompleterDialog
+import org.taskhub.ui.components.CommentCard
+import org.taskhub.ui.components.CommentErrorBanner
+import org.taskhub.ui.components.CommentInputRow
+import org.taskhub.ui.components.CommentsErrorMessage
+import org.taskhub.ui.components.CommentsLoadingIndicator
+import org.taskhub.ui.components.CompletedByInfoRow
+import org.taskhub.ui.components.CompletionStatusRow
 import org.taskhub.ui.components.DestructiveConfirmDialog
 import org.taskhub.ui.components.EffectCategory
 import org.taskhub.ui.components.ExpandableSectionHeader
 import org.taskhub.ui.components.LocalAppSettings
+import org.taskhub.ui.components.NoAssignmentsCard
+import org.taskhub.ui.components.NoCommentsCard
+import org.taskhub.ui.components.PendingAssignmentsHeader
 import org.taskhub.ui.components.StatChip
 import org.taskhub.ui.components.StatusDot
+import org.taskhub.ui.components.SubtaskRow
 import org.taskhub.ui.components.TaskHubTopBar
+import org.taskhub.ui.components.TaskInfoCard
 import org.taskhub.ui.components.effectsEnabled
 import org.taskhub.ui.components.rememberHouseholdName
 import org.taskhub.ui.components.shouldReduceMotion
 import org.taskhub.ui.components.taskHubTextFieldColors
-import org.taskhub.ui.components.UserAvatar
-import org.taskhub.ui.components.defaultRoleEmoji
 import org.taskhub.ui.i18n.AppStrings
 import org.taskhub.ui.theme.*
 
@@ -409,27 +421,11 @@ private fun TaskDetailContent(
         lcdDate == today
     }
 
-    // Celebración del botón "Hecho" a nivel de tarea (delight fase 2, §2.5):
-    // mismo patrón isCompleting que TaskListScreen.TaskCard — al pulsar se
-    // muestra AnimatedCheckmark + ConfettiOverlay y la llamada real a
-    // onCompleteTask() se retrasa 260ms (0ms si reduce-motion) para que la
-    // animación llegue a verse.
     val reduceMotion = shouldReduceMotion()
     val effectsOn = effectsEnabled(EffectCategory.EFFECTS)
-    var isCompletingTask by remember(task.id) { mutableStateOf(false) }
-    LaunchedEffect(actionState) {
-        if (actionState is TaskActionState.Error) isCompletingTask = false
-    }
-    LaunchedEffect(isCompletingTask) {
-        if (isCompletingTask) {
-            if (!reduceMotion) delay(260)
-            onCompleteTask()
-        }
-    }
 
     // Estado para el diálogo "¿quién ha hecho la tarea?" (editar quién la completó).
     var showChangeWhoDialog by remember { mutableStateOf(false) }
-    var selectedCompleterId by remember { mutableStateOf(task.completedBy) }
     // "Otros" agrupa Calendar + Asignaciones completadas + Comentarios: contenido
     // secundario/infrecuente, plegado por defecto (diseño v2, fase 1).
     var otrosExpanded by remember { mutableStateOf(false) }
@@ -478,124 +474,10 @@ private fun TaskDetailContent(
 
         // ── Task info card ──
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                )
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    // Title
-                    Text(
-                        text = task.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-
-                    // Description
-                    if (task.description.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = task.description,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Info rows
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        StatChip(label = s("public_profile_stat_points"), value = "${task.points} ⭐", tone = BadgeTone.Teal)
-                        StatChip(
-                            label = s("task_detail_frequency_label"),
-                            value = when (task.frequency) {
-                                "daily" -> s("recurrence_daily")
-                                "weekly" -> s("recurrence_weekly")
-                                "monthly" -> s("recurrence_monthly")
-                                else -> s("recurrence_once")
-                            },
-                            tone = BadgeTone.Teal
-                        )
-                    }
-
-                    // Recurrencia (días / día del mes) — mismo tratamiento de
-                    // sub-bloque con label que "Penalización", en vez de texto
-                    // suelto con emoji 🔄 (revisión UX 2026-09-17, D1).
-                    if (task.recurrenceDays.isNotEmpty() || (task.frequency == "monthly" && task.recurrenceDay != null)) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.3f))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = s("task_detail_recurrence_section"),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.SemiBold
-                        )
-
-                        if (task.recurrenceDays.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val daysStr = task.recurrenceDays.joinToString(", ") { day ->
-                                when (day) {
-                                    1 -> s("recurrence_day_monday")
-                                    2 -> s("recurrence_day_tuesday")
-                                    3 -> s("recurrence_day_wednesday")
-                                    4 -> s("recurrence_day_thursday")
-                                    5 -> s("recurrence_day_friday")
-                                    6 -> s("recurrence_day_saturday")
-                                    7 -> s("recurrence_day_sunday")
-                                    else -> "?"
-                                }
-                            }
-                            Text(
-                                text = daysStr,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-
-                        if (task.frequency == "monthly" && task.recurrenceDay != null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = s("task_detail_monthly_recurrence").replace("%d", task.recurrenceDay.toString()),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-
-                    // Tags
-                    if (task.tags.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            task.tags.forEach { tag ->
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.tertiaryContainer
-                                ) {
-                                    Text(
-                                        text = tag,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            TaskInfoCard(task = task, s = s)
         }
 
         // ── Subtasks checklist ──
-        // Movido justo después de la tarjeta de info (antes iba tras el estado
-        // de sincronización de calendario): es contenido accionable propio de
-        // la tarea, no debe quedar bajo un estado auxiliar de integración
-        // externa (revisión UX 2026-09-17, D3).
         if (task.subtasks.isNotEmpty()) {
             item {
                 val completedCount = task.subtasks.count { it.completed }
@@ -614,28 +496,12 @@ private fun TaskDetailContent(
                 )
             }
             items(task.subtasks, key = { it.id }) { st ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = st.completed,
-                        onCheckedChange = { onToggleSubtask(st.id) },
-                        colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary)
-                    )
-                    Text(
-                        text = st.text,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 4.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        textDecoration = if (st.completed) TextDecoration.LineThrough else TextDecoration.None,
-                        color = if (st.completed) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                SubtaskRow(
+                    text = st.text,
+                    completed = st.completed,
+                    onToggle = { onToggleSubtask(st.id) },
+                    s = s
+                )
             }
         }
 
@@ -832,131 +698,43 @@ private fun TaskDetailContent(
 
         // ── Completion status ──
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isCompletedToday) s("task_detail_completed_today") else s("task_detail_status_pending"),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    // Panel v18 (accesibilidad): mismo fallo de contraste ya corregido en el
-                    // badge "obligatoria" de esta pantalla (línea ~1514) — `colorScheme.tertiary`
-                    // crudo fallaba WCAG AA (4.19:1 en Naturaleza claro).
-                    color = if (isCompletedToday) MaterialTheme.colorScheme.primary else MaterialTheme.semanticColors.warning
-                )
-                // D4: con asignaciones, completar pasa a ser siempre "completar mi
-                // asignación" vía AssignmentCard (sección Pendientes) — el botón
-                // "Hecho" de nivel-tarea desaparece de aquí para no ofrecer dos
-                // caminos de completar sin conexión visual entre sí.
-                if (!isCompletedToday && assignments.isEmpty()) {
-                    Box {
-                        if (isCompletingTask) {
-                            AnimatedCheckmark(reduceMotion = reduceMotion || !effectsOn)
-                        } else {
-                            Button(
-                                onClick = { isCompletingTask = true },
-                                enabled = actionState !is TaskActionState.Loading,
-                            ) {
-                                if (actionState is TaskActionState.Loading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Text(s("task_detail_mark_done"))
-                                }
-                            }
-                        }
-                        if (isCompletingTask && !reduceMotion && effectsOn) {
-                            ConfettiOverlay(modifier = Modifier.matchParentSize())
-                        }
-                    }
-                }
-            }
+            CompletionStatusRow(
+                isCompletedToday = isCompletedToday,
+                assignments = assignments,
+                actionState = actionState,
+                onCompleteTask = onCompleteTask,
+                reduceMotion = reduceMotion,
+                effectsOn = effectsOn,
+                s = s
+            )
         }
 
         if (isCompletedToday) {
             item {
-                val completer = task.completedBy?.let { memberMap[it] }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = s("task_detail_done_by").replace("%s", completer?.displayName ?: s("task_detail_someone_in_space")),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = s("task_detail_completed_at").replace("%s", formatDateTime(task.lastCompletedDate!!)),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (reassignState is TaskActionState.Error) {
-                            Text(
-                                text = "⚠️ ${reassignState.message}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                    // Reasignar quién completó la tarea mueve puntos entre
-                    // miembros: solo admin/owner (ver firestore.rules v4).
-                    if (isAdmin) {
-                        TextButton(onClick = {
-                            selectedCompleterId = task.completedBy
-                            showChangeWhoDialog = true
-                        }) {
-                            Icon(
-                                Icons.Filled.Edit,
-                                contentDescription = s("task_detail_change_completer_desc"),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(s("task_detail_change_btn"))
-                        }
-                    }
-                }
+                CompletedByInfoRow(
+                    task = task,
+                    memberMap = memberMap,
+                    reassignState = reassignState,
+                    isAdmin = isAdmin,
+                    onShowChangeDialog = { showChangeWhoDialog = true },
+                    s = s
+                )
             }
         }
 
         // ── Pending assignments ──
-        // Sin cabecera de conteo cuando no hay pendientes: la tarjeta de estado
-        // vacío de abajo ya comunica lo mismo, evita el mensaje duplicado
-        // "Pendientes (0)" + "Sin asignaciones" (revisión UX 2026-09-17, D5).
         if (pendingAssignments.isNotEmpty()) {
             item {
-                Text(
-                    text = s("task_detail_pending_header").replace("%d", pendingAssignments.size.toString()),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                PendingAssignmentsHeader(count = pendingAssignments.size, s = s)
             }
         }
 
         if (pendingAssignments.isEmpty()) {
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                ) {
-                    Text(
-                        text = if (completedAssignments.isNotEmpty()) s("task_detail_all_completed") else s("task_detail_no_assignments"),
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                NoAssignmentsCard(
+                    hasCompletedAssignments = completedAssignments.isNotEmpty(),
+                    s = s
+                )
             }
         } else {
             items(pendingAssignments, key = { it.id }) { assignment ->
@@ -965,12 +743,6 @@ private fun TaskDetailContent(
                     assignment = assignment,
                     member = member,
                     now = now,
-                    // Solo el miembro asignado o un admin/owner pueden
-                    // completarla (ver TaskListRules.canComplete, replica en
-                    // cliente de la autorización server-side de
-                    // `completeAssignment` — panel de reglas de negocio,
-                    // gap: antes se ofrecía "Hecho" para la asignación de
-                    // CUALQUIER miembro).
                     showComplete = TaskListRules.canComplete(
                         assignment = assignment,
                         currentMemberId = currentMemberId,
@@ -1065,167 +837,48 @@ private fun TaskDetailContent(
                 )
             }
 
-            // Banner de error al ENVIAR un comentario — independiente de
-            // commentsState (que sigue mostrando la lista ya cargada, ver KDoc
-            // de TaskCommentsScreenModel.sendCommentError).
             if (sendCommentError != null) {
                 item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "⚠️ $sendCommentError",
-                                // liveRegion: sin esto, TalkBack/VoiceOver no anuncia el
-                                // fallo de envío mientras el foco sigue en el campo de texto.
-                                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            IconButton(onClick = onDismissSendCommentError) {
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = s("common_dismiss"),
-                                    tint = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Comment input
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = newCommentText,
-                        onValueChange = onCommentTextChange,
-                        modifier = Modifier.weight(1f),
-                        label = { Text(s("task_detail_comment_label")) },
-                        placeholder = { Text(s("task_detail_comment_placeholder")) },
-                        maxLines = 2,
-                        singleLine = false,
-                        supportingText = {
-                            Text("${newCommentText.length}/200")
-                        },
-                        colors = taskHubTextFieldColors()
+                    CommentErrorBanner(
+                        errorMessage = sendCommentError,
+                        onDismiss = onDismissSendCommentError,
+                        s = s
                     )
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = onAddComment,
-                        enabled = newCommentText.isNotBlank()
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = s("messages_send"))
-                    }
                 }
             }
 
-            // Comments list
+            item {
+                CommentInputRow(
+                    text = newCommentText,
+                    onTextChange = onCommentTextChange,
+                    onSend = onAddComment,
+                    s = s
+                )
+            }
+
             when (commentsState) {
                 is CommentsUiState.Loading -> {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(60.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.dp
-                            )
-                        }
-                    }
+                    item { CommentsLoadingIndicator() }
                 }
 
                 is CommentsUiState.Success -> {
                     if (commentsState.comments.isEmpty()) {
-                        item {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                            ) {
-                                Text(
-                                    text = s("task_detail_no_comments"),
-                                    modifier = Modifier.padding(16.dp),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
+                        item { NoCommentsCard(s = s) }
                     } else {
                         items(commentsState.comments, key = { it.id }) { comment ->
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                // surfaceVariant (no Teal50 con alpha 0.5f): el alpha compuesto sobre
-                                // el fondo oscuro daba un contenedor de contraste insuficiente para
-                                // onSurfaceVariant/onSurface (2.1-2.8:1) — surfaceVariant ya está
-                                // pensado para combinarse con esos colores "on*" en los 3 temas/modos.
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = comment.authorName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (comment.createdAt > 0) {
-                                            Text(
-                                                text = formatDateTime(comment.createdAt),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = comment.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
+                            CommentCard(
+                                authorName = comment.authorName,
+                                text = comment.text,
+                                createdAt = comment.createdAt,
+                                s = s
+                            )
                         }
                     }
                 }
 
                 is CommentsUiState.Error -> {
                     item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer
-                            )
-                        ) {
-                            Text(
-                                text = "⚠️ ${commentsState.message}",
-                                modifier = Modifier.padding(12.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
+                        CommentsErrorMessage(message = commentsState.message, s = s)
                     }
                 }
 
@@ -1237,360 +890,19 @@ private fun TaskDetailContent(
     }
 
     // ── Diálogo: cambiar quién ha hecho la tarea ──
-    if (showChangeWhoDialog) {
-        val members = memberMap.values.toList()
-        AlertDialog(
-            onDismissRequest = { showChangeWhoDialog = false },
-            title = { Text(s("task_detail_who_did_title")) },
-            text = {
-                Column {
-                    Text(
-                        text = s("task_detail_who_did_hint"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Column(modifier = Modifier.selectableGroup()) {
-                        members.forEach { member ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(role = Role.RadioButton) { selectedCompleterId = member.id }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = selectedCompleterId == member.id,
-                                    // La Row exterior ya es clicable con role=RadioButton
-                                    // (línea 915): con onClick no-nulo aquí, TalkBack expone
-                                    // dos nodos interactivos superpuestos sobre el mismo
-                                    // control (panel de expertos 2026-09-11 v9 reintento,
-                                    // accesibilidad).
-                                    onClick = null
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = member.displayName,
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showChangeWhoDialog = false
-                        selectedCompleterId?.let { onChangeCompletedBy(it) }
-                    },
-                    enabled = selectedCompleterId != null && selectedCompleterId != task.completedBy
-                ) {
-                    Text(s("edit_task_submit"))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showChangeWhoDialog = false }) {
-                    Text(s("common_cancel"))
-                }
-            }
-        )
-    }
+    ChangeCompleterDialog(
+        show = showChangeWhoDialog,
+        members = memberMap.values.toList(),
+        currentCompleterId = task.completedBy,
+        onDismiss = { showChangeWhoDialog = false },
+        onConfirm = { memberId ->
+            onChangeCompletedBy(memberId)
+        },
+        s = s
+    )
 }
 
-// ────────────────────────────────────────────────────────────
-//  CalendarSyncStatusCard
-// ────────────────────────────────────────────────────────────
-
-private enum class CalendarSyncStatus { NoDueDate, Synced, Pending, NotLinked, SyncDisabled }
-
-/**
- * Indicador del estado de sincronización con Google Calendar de la
- * asignación del usuario actual para esta tarea. Sustituye al antiguo botón
- * manual "Enviar a Google Calendar" — ahora la sincronización es automática
- * (ver [org.taskhub.ui.models.CalendarSyncManager]) y este componente solo
- * informa y ofrece un backfill puntual ("Sincronizar ahora") cuando aplica.
- */
-@Composable
-private fun CalendarSyncStatusCard(
-    status: CalendarSyncStatus,
-    calendarActionState: TaskScreenModel.CalendarActionState,
-    isLinkingCalendar: Boolean,
-    s: (String) -> String,
-    onSyncNow: () -> Unit,
-    onLinkAccount: () -> Unit,
-    onEnableSync: () -> Unit
-) {
-    if (status == CalendarSyncStatus.NoDueDate) {
-        Text(
-            text = s("calendar_status_no_due_date"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        return
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = when (status) {
-                        CalendarSyncStatus.Synced -> s("calendar_status_synced")
-                        CalendarSyncStatus.Pending -> s("calendar_status_pending")
-                        CalendarSyncStatus.NotLinked -> s("calendar_status_not_linked")
-                        CalendarSyncStatus.SyncDisabled -> s("calendar_status_sync_disabled")
-                        CalendarSyncStatus.NoDueDate -> ""
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    // onSuccessContainer (no success) porque este texto va sobre
-                    // colorScheme.surfaceVariant: en el tema Naturaleza claro, success
-                    // (0xFF2E7D32) cae por debajo de 4.5:1 contra ese fondo concreto —
-                    // onSuccessContainer sí pasa AA en las 6 combinaciones tema×modo.
-                    color = if (status == CalendarSyncStatus.Synced) MaterialTheme.semanticColors.onSuccessContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                when (status) {
-                    CalendarSyncStatus.Pending -> {
-                        TextButton(
-                            onClick = onSyncNow,
-                            enabled = calendarActionState !is TaskScreenModel.CalendarActionState.Sending
-                        ) {
-                            if (calendarActionState is TaskScreenModel.CalendarActionState.Sending) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(s("calendar_status_syncing"))
-                            } else {
-                                Text(s("calendar_status_sync_now"))
-                            }
-                        }
-                    }
-                    CalendarSyncStatus.NotLinked -> {
-                        TextButton(onClick = onLinkAccount, enabled = !isLinkingCalendar) {
-                            if (isLinkingCalendar) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text(s("calendar_status_link_cta"))
-                            }
-                        }
-                    }
-                    CalendarSyncStatus.SyncDisabled -> {
-                        TextButton(onClick = onEnableSync) {
-                            Text(s("calendar_status_enable_cta"))
-                        }
-                    }
-                    else -> {}
-                }
-            }
-
-            if (calendarActionState is TaskScreenModel.CalendarActionState.Error) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "⚠️ ${calendarActionState.message}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-        }
-    }
-}
-
-// ────────────────────────────────────────────────────────────
-//  AssignmentCard
-// ────────────────────────────────────────────────────────────
-
-/**
- * Tarjeta de una asignación de tarea a un miembro concreto: avatar/rol,
- * fecha límite (resaltada en rojo si está vencida y aún pendiente), insignia
- * de obligatoria y, si ya está completada, puntos otorgados (con distinto
- * color si fue a tiempo o con retraso/penalización).
- */
-@Composable
-private fun AssignmentCard(
-    assignment: TaskAssignmentResponse,
-    member: MemberResponse?,
-    now: Long,
-    showComplete: Boolean,
-    isLoading: Boolean = false,
-    isError: Boolean = false,
-    onComplete: (() -> Unit)? = null
-) {
-    val appSettings = LocalAppSettings.current
-    val s = { key: String -> AppStrings.get(key, appSettings.currentLanguage) }
-
-    // Celebración del botón "Hecho" de la asignación (delight fase 2, §2.5):
-    // mismo patrón que el botón de nivel-tarea. AssignmentCard no navega
-    // atrás, así que aquí sí se ve completo el ciclo check+confeti sin
-    // retraso adicional de navegación.
-    val reduceMotion = shouldReduceMotion()
-    val effectsOn = effectsEnabled(EffectCategory.EFFECTS)
-    var isCompleting by remember(assignment.id) { mutableStateOf(false) }
-    LaunchedEffect(isError) {
-        if (isError) isCompleting = false
-    }
-    LaunchedEffect(isCompleting) {
-        if (isCompleting) {
-            if (!reduceMotion) delay(260)
-            onComplete?.invoke()
-        }
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Member avatar/info
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    UserAvatar(
-                        avatarUrl = member?.avatarUrl,
-                        fallbackEmoji = defaultRoleEmoji(member?.role ?: ""),
-                        displayName = member?.displayName ?: "",
-                        contentDescription = member?.displayName ?: "",
-                        size = 32.dp,
-                        backgroundColor = if (member?.role == "admin") MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (member?.role == "admin") s("ranking_role_admin") else s("member_role_child_full"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = member?.displayName ?: assignment.memberId.take(8),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                // Due date
-                if (assignment.dueDate > 0) {
-                    val isOverdue = now > assignment.dueDate
-                    Text(
-                        text = s("task_detail_due_at").replace("%s", formatDateTime(assignment.dueDate)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isOverdue && showComplete)
-                            MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Mandatory badge
-                // Panel v17 (hallazgo IMPORTANTE de accesibilidad):
-                // `colorScheme.tertiary` sobre el `surface` de esta Card
-                // fallaba WCAG AA (4.19:1 en Naturaleza claro, bajo el
-                // umbral 4.5:1 para texto normal) — `semanticColors.warning`
-                // está auditado explícitamente para texto sobre fondos
-                // neutros en los 3 temas.
-                if (assignment.mandatory) {
-                    Text(
-                        text = s("task_detail_mandatory_badge"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.semanticColors.warning
-                    )
-                }
-
-                // Completion info
-                if (assignment.status == "completed") {
-                    val pts = assignment.pointsAwarded ?: 0
-                    val onTime = assignment.onTime ?: true
-                    Text(
-                        text = if (onTime) s("task_detail_on_time_pts").replace("%d", pts.toString())
-                        else s("task_detail_late_pts").replace("%d", pts.toString()),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (onTime) MaterialTheme.colorScheme.primary else MaterialTheme.semanticColors.warning
-                    )
-                    if (assignment.completedAt != null) {
-                        Text(
-                            text = s("task_detail_completed_at").replace("%s", formatDateTime(assignment.completedAt!!)),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Complete button
-            if (showComplete && onComplete != null) {
-                Box {
-                    if (isCompleting) {
-                        AnimatedCheckmark(reduceMotion = reduceMotion || !effectsOn)
-                    } else {
-                        Button(
-                            onClick = { isCompleting = true },
-                            enabled = !isLoading
-                        ) {
-                            if (isLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text(s("task_detail_mark_done"))
-                            }
-                        }
-                    }
-                    if (isCompleting && !reduceMotion && effectsOn) {
-                        ConfettiOverlay(modifier = Modifier.matchParentSize())
-                    }
-                }
-            } else if (assignment.status == "completed") {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = "✅",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ────────────────────────────────────────────────────────────
-//  Helpers
-
-private fun formatDateTime(epochMillis: Long): String {
-    val instant = kotlinx.datetime.Instant.fromEpochMilliseconds(epochMillis)
-    val local = instant.toLocalDateTime(TimeZone.currentSystemDefault())
-    val month = local.monthNumber.toString().padStart(2, '0')
-    val day = local.dayOfMonth.toString().padStart(2, '0')
-    val hour = local.hour.toString().padStart(2, '0')
-    val min = local.minute.toString().padStart(2, '0')
-    return "$day/$month ${hour}:${min}"
-}
+// ── Helpers (solo intervalLabel se usa en la sección Puntuación) ──
 
 private fun intervalLabel(interval: String, s: (String) -> String): String = when (interval) {
     "week" -> s("task_detail_interval_week")

@@ -1460,7 +1460,6 @@ private fun dayFull(dayOfWeek: DayOfWeek, lang: String): String = when (dayOfWee
     DayOfWeek.FRIDAY -> AppStrings.get("recurrence_day_friday", lang)
     DayOfWeek.SATURDAY -> AppStrings.get("recurrence_day_saturday", lang)
     DayOfWeek.SUNDAY -> AppStrings.get("recurrence_day_sunday", lang)
-    else -> ""
 }
 
 private fun monthFull(month: Month, lang: String): String = when (month) {
@@ -1476,5 +1475,4 @@ private fun monthFull(month: Month, lang: String): String = when (month) {
     Month.OCTOBER -> AppStrings.get("month_full_october", lang)
     Month.NOVEMBER -> AppStrings.get("month_full_november", lang)
     Month.DECEMBER -> AppStrings.get("month_full_december", lang)
-    else -> ""
 }

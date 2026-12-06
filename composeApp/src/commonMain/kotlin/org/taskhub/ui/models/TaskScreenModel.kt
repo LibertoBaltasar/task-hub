@@ -1204,16 +1204,7 @@ class TaskScreenModel(
      * [checkAndAwardAchievements] sin otra llamada de red redundante.
      */
     private suspend fun updateMemberStreak(householdId: String, member: MemberResponse): MemberResponse {
-        val tz = TimeZone.currentSystemDefault()
-        val today = Clock.System.now().toLocalDateTime(tz).date
-
-        val update = StreakRules.nextStreak(
-            lastStreakDateEpoch = member.lastStreakDate,
-            currentStreak = member.currentStreak,
-            bestStreak = member.bestStreak,
-            today = today,
-            tz = tz
-        ) ?: return member // ya contada hoy
+        val update = StreakRules.nextStreak(member) ?: return member // ya contada hoy
 
         repo.updateMemberStreak(
             householdId = householdId,
@@ -1235,24 +1226,12 @@ class TaskScreenModel(
      * a pedirlo a Firestore.
      */
     private suspend fun checkAndAwardAchievements(householdId: String, member: MemberResponse) {
-        val tz = TimeZone.currentSystemDefault()
-        val now = Clock.System.now()
-        val currentHour = now.toLocalDateTime(tz).hour
-
-        // Conteo desde `taskHistory` (no desde `assignments`) — ver KDoc de
-        // [AchievementChecker.countCompletedFromHistory] para el motivo
-        // (panel de revisión 2026-09-04, Experto 8, IMPORTANTE), extraído
-        // como función pura testeable sin mocks (panel v7, Exp. 13).
         val history = repo.getTaskHistory(householdId)
-        val completedCount = AchievementChecker.countCompletedFromHistory(history, member.id)
-
         val alreadyUnlocked = repo.getMemberAchievements(householdId, member.id)
 
         val newlyUnlocked = AchievementChecker.checkNewAchievements(
-            totalTasksCompleted = completedCount,
-            totalPoints = member.totalPoints,
-            currentStreak = member.currentStreak,
-            lastCompletedHour = currentHour,
+            member = member,
+            history = history,
             alreadyUnlocked = alreadyUnlocked
         )
 

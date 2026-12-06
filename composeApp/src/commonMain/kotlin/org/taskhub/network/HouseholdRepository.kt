@@ -12,6 +12,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import org.taskhub.network.models.HouseholdResponse
@@ -70,11 +72,17 @@ class HouseholdRepository(
     class InvalidInviteCodeException(message: String) : Exception(message)
     private val client = firestoreClient.client
 
-    private suspend fun HttpRequestBuilder.withAuth() = with(firestoreClient) { withAuth() }
-    private fun HttpRequestBuilder.updateMaskFieldPaths(vararg fields: String) =
-        with(firestoreClient) { updateMaskFieldPaths(*fields) }
-    private fun extractDocId(resourceName: String, operation: String): String =
-        firestoreClient.extractDocId(resourceName, operation)
+    /**
+     * Acota a 5 las PATCH/DELETE concurrentes al anonimizar mensajes o
+     * purgar mensajes viejos — misma función que
+     * [FirestoreRepository.MAX_CONCURRENT_DELETES] pero para las rutas
+     * best-effort de este repositorio. Un solo semáforo compartido entre
+     * [anonymizeMemberMessages] y [purgeOldMessages] porque nunca se llaman
+     * simultáneamente desde el mismo flujo (leaveHousehold/deleteMember son
+     * mutuamente excluyentes con purgeOldMessages).
+     */
+    private val anonymizeSemaphore = Semaphore(5)
+
     private suspend fun ensureAuth() = firestoreClient.ensureAuth()
 
     // ────────────────────────────────────────────────────────
@@ -106,12 +114,12 @@ class HouseholdRepository(
         ) + if (emoji != null) mapOf("emoji" to FirestoreValue(stringValue = emoji)) else emptyMap()
 
         val response: FirestoreDocumentResponse = client.post("$baseUrl/households") {
-            withAuth()
+            with(firestoreClient) { withAuth() }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }.body()
 
-        val id = extractDocId(response.name, "createHousehold")
+        val id = firestoreClient.extractDocId(response.name, "createHousehold")
 
         // Publicar el mapa código → hogar para poder unirse sin listar hogares.
         if (!isPersonal) {
@@ -171,7 +179,7 @@ class HouseholdRepository(
         )
         val response: FirestoreDocumentResponse = try {
             client.post("$baseUrl/households") {
-                withAuth()
+                with(firestoreClient) { withAuth() }
                 parameter("documentId", personalId)
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
@@ -189,7 +197,7 @@ class HouseholdRepository(
         }
 
         val household = HouseholdResponse(
-            id = extractDocId(response.name, "getOrCreatePersonalHousehold"),
+            id = firestoreClient.extractDocId(response.name, "getOrCreatePersonalHousehold"),
             name = "Personal",
             inviteCode = "PERSONAL",
             createdAt = now,
@@ -213,7 +221,7 @@ class HouseholdRepository(
     private suspend fun createInvite(code: String, householdId: String) {
         val fields = mapOf("householdId" to FirestoreValue(stringValue = householdId))
         client.post("$baseUrl/invites") {
-            withAuth()
+            with(firestoreClient) { withAuth() }
             parameter("documentId", code)
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
@@ -232,7 +240,7 @@ class HouseholdRepository(
     suspend fun getHousehold(id: String): HouseholdResponse {
         return try {
             val response: FirestoreDocumentResponse = client.getWithRetry("$baseUrl/households/$id") {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }.body()
 
             val household = toHouseholdResponse(response, knownId = id)
@@ -357,8 +365,8 @@ class HouseholdRepository(
         // transferencia, y `ownerId` gatea `isOwner(hid)` en firestore.rules.
         try {
             client.patch("$baseUrl/households/$householdId") {
-                withAuth()
-                updateMaskFieldPaths("ownerId")
+                with(firestoreClient) { withAuth() }
+                with(firestoreClient) { updateMaskFieldPaths("ownerId") }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }
@@ -371,7 +379,7 @@ class HouseholdRepository(
     suspend fun joinHousehold(inviteCode: String): HouseholdResponse {
         // 1) Resolver código → householdId vía invites/{code}.
         val inviteResponse: FirestoreDocumentResponse = client.getWithRetry("$baseUrl/invites/$inviteCode") {
-            withAuth()
+            with(firestoreClient) { withAuth() }
         }.body()
 
         val householdId = inviteResponse.fields["householdId"]?.stringValue
@@ -412,12 +420,12 @@ class HouseholdRepository(
         val response: FirestoreDocumentResponse = client.post(
             "$baseUrl/households/$householdId/messages"
         ) {
-            withAuth()
+            with(firestoreClient) { withAuth() }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }.body()
 
-        val id = extractDocId(response.name, "sendMessage")
+        val id = firestoreClient.extractDocId(response.name, "sendMessage")
 
         try {
             val title = AppStrings.get("notification_new_message_title", settingsStore.getLanguage())
@@ -495,7 +503,7 @@ class HouseholdRepository(
             limit = limit,
             orderBy = if (limit != null) "createdAt desc" else null
         ) {
-            withAuth()
+            with(firestoreClient) { withAuth() }
         }
 
         return documents.map { doc -> FirestoreParsers.toMessageResponse(doc) }
@@ -517,17 +525,24 @@ class HouseholdRepository(
     suspend fun purgeOldMessages(householdId: String, all: List<MessageResponse>, maxAgeMillis: Long) {
         val cutoff = Clock.System.now().toEpochMilliseconds() - maxAgeMillis
         val stale = all.filter { it.createdAt < cutoff }
-        for (message in stale) {
-            try {
-                client.delete("$baseUrl/households/$householdId/messages/${message.id}") {
-                    withAuth()
+        if (stale.isEmpty()) return
+        coroutineScope {
+            stale.map { message ->
+                async {
+                    anonymizeSemaphore.withPermit {
+                        try {
+                            client.delete("$baseUrl/households/$householdId/messages/${message.id}") {
+                                with(firestoreClient) { withAuth() }
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AppLog.w("HouseholdRepository", "purgeOldMessages: delete failed for householdId=$householdId, messageId=${message.id}", e)
+                            // Best-effort, ver KDoc de la función.
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.w("HouseholdRepository", "purgeOldMessages: delete failed for householdId=$householdId, messageId=${message.id}", e)
-                // Best-effort, ver KDoc de la función.
-            }
+            }.awaitAll()
         }
     }
 
@@ -561,25 +576,32 @@ class HouseholdRepository(
             AppLog.e("HouseholdRepository", "anonymizeMemberMessages: getMessages failed for householdId=$householdId", e)
             return false
         }
-        var allOk = true
-        messages.filter { it.memberId in memberIds }.forEach { message ->
-            try {
-                client.patch("$baseUrl/households/$householdId/messages/${message.id}") {
-                    withAuth()
-                    updateMaskFieldPaths("authorName")
-                    contentType(ContentType.Application.Json)
-                    setBody(FirestoreDocument(mapOf("authorName" to FirestoreValue(stringValue = anonymizedName))))
+        val toAnonymize = messages.filter { it.memberId in memberIds }
+        if (toAnonymize.isEmpty()) return true
+        return coroutineScope {
+            toAnonymize.map { message ->
+                async {
+                    anonymizeSemaphore.withPermit {
+                        try {
+                            client.patch("$baseUrl/households/$householdId/messages/${message.id}") {
+                                with(firestoreClient) { withAuth() }
+                                with(firestoreClient) { updateMaskFieldPaths("authorName") }
+                                contentType(ContentType.Application.Json)
+                                setBody(FirestoreDocument(mapOf("authorName" to FirestoreValue(stringValue = anonymizedName))))
+                            }
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AppLog.e("HouseholdRepository", "anonymizeMemberMessages: patch failed for householdId=$householdId, messageId=${message.id}", e)
+                            // Se prioriza anonimizar el resto de mensajes (best-effort),
+                            // pero el fallo se acumula en el resultado — ver KDoc arriba.
+                            false
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.e("HouseholdRepository", "anonymizeMemberMessages: patch failed for householdId=$householdId, messageId=${message.id}", e)
-                // Se prioriza anonimizar el resto de mensajes (best-effort),
-                // pero el fallo se acumula en el resultado — ver KDoc arriba.
-                allOk = false
-            }
+            }.awaitAll().all { it }
         }
-        return allOk
     }
 
     private fun toHouseholdResponse(

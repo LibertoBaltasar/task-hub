@@ -60,13 +60,6 @@ class MemberRepository(
     // `addMemberAchievement`) — alias local, mismo motivo que en FirestoreRepository.
     private val OPTIMISTIC_WRITE_MAX_RETRIES = FirestoreClient.OPTIMISTIC_WRITE_MAX_RETRIES
 
-    private suspend fun HttpRequestBuilder.withAuth() = with(firestoreClient) { withAuth() }
-    private fun HttpRequestBuilder.updateMaskFieldPaths(vararg fields: String) =
-        with(firestoreClient) { updateMaskFieldPaths(*fields) }
-    private fun HttpRequestBuilder.updateMaskFieldPaths(fields: Collection<String>) =
-        with(firestoreClient) { updateMaskFieldPaths(fields) }
-    private fun extractDocId(resourceName: String, operation: String): String =
-        firestoreClient.extractDocId(resourceName, operation)
     private suspend fun ensureAuth() = firestoreClient.ensureAuth()
 
     // ── Miembro actual (single source of truth, ver resolveCurrentMember) ──
@@ -155,7 +148,7 @@ class MemberRepository(
     suspend fun getMembers(householdId: String): List<MemberResponse> {
         return try {
             val documents = client.listAllDocuments("$baseUrl/households/$householdId/members") {
-                withAuth()
+                with(firestoreClient) { withAuth() }
             }
 
             val members = documents
@@ -233,7 +226,7 @@ class MemberRepository(
                 // Miembro vinculado a una cuenta → documento keyed por su UID,
                 // para que las reglas puedan verificar membresía con exists().
                 client.post("$baseUrl/households/$householdId/members") {
-                    withAuth()
+                    with(firestoreClient) { withAuth() }
                     parameter("documentId", userId)
                     contentType(ContentType.Application.Json)
                     setBody(FirestoreDocument(fields))
@@ -241,13 +234,13 @@ class MemberRepository(
             } else {
                 // Perfil "hijo/a" sin cuenta → ID automático.
                 client.post("$baseUrl/households/$householdId/members") {
-                    withAuth()
+                    with(firestoreClient) { withAuth() }
                     contentType(ContentType.Application.Json)
                     setBody(FirestoreDocument(fields))
                 }.body()
             }
 
-        val id = extractDocId(response.name, "createMember")
+        val id = firestoreClient.extractDocId(response.name, "createMember")
         taskCache.clearMembers(householdId)
 
         // Reclamar el perfil global del usuario (base del "perfilado creciente").
@@ -389,8 +382,8 @@ class MemberRepository(
         // desde caché indefinidamente.
         try {
             client.patch("$baseUrl/households/$householdId/members/$memberId") {
-                withAuth()
-                updateMaskFieldPaths("leftAt", "displayName", "avatarUrl")
+                with(firestoreClient) { withAuth() }
+                with(firestoreClient) { updateMaskFieldPaths("leftAt", "displayName", "avatarUrl") }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }
@@ -411,8 +404,8 @@ class MemberRepository(
         )
         try {
             client.patch("$baseUrl/households/$householdId/members/$memberId") {
-                withAuth()
-                updateMaskFieldPaths("role")
+                with(firestoreClient) { withAuth() }
+                with(firestoreClient) { updateMaskFieldPaths("role") }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }
@@ -440,7 +433,7 @@ class MemberRepository(
      */
     suspend fun getUserProfile(userId: String): UserProfile? = orDefault(null) {
         val response: FirestoreDocumentResponse = client.getWithRetry("$baseUrl/users/$userId") {
-            withAuth()
+            with(firestoreClient) { withAuth() }
         }.body()
         val f = response.fields
         UserProfile(
@@ -483,8 +476,8 @@ class MemberRepository(
         fields["status"] = FirestoreValue(stringValue = status)
 
         client.patch("$baseUrl/users/$userId") {
-            withAuth()
-            updateMaskFieldPaths(fields.keys)
+            with(firestoreClient) { withAuth() }
+            with(firestoreClient) { updateMaskFieldPaths(fields.keys) }
             contentType(ContentType.Application.Json)
             setBody(FirestoreDocument(fields))
         }
@@ -498,7 +491,7 @@ class MemberRepository(
      * compartidos) antes de llamar a esta función.
      */
     suspend fun deleteUserProfile(userId: String) {
-        client.delete("$baseUrl/users/$userId") { withAuth() }
+        client.delete("$baseUrl/users/$userId") { with(firestoreClient) { withAuth() } }
     }
 
     /** Update member streak fields. Requires auth (write). */
@@ -522,8 +515,8 @@ class MemberRepository(
         // invalidación — el mismo caso que se decía cubrir quedaba sin cubrir.
         try {
             client.patch("$baseUrl/households/$householdId/members/$memberId") {
-                withAuth()
-                updateMaskFieldPaths("currentStreak", "bestStreak", "lastStreakDate")
+                with(firestoreClient) { withAuth() }
+                with(firestoreClient) { updateMaskFieldPaths("currentStreak", "bestStreak", "lastStreakDate") }
                 contentType(ContentType.Application.Json)
                 setBody(FirestoreDocument(fields))
             }
@@ -566,7 +559,7 @@ class MemberRepository(
         val docUrl = "$baseUrl/households/$householdId/members/$memberId"
         repeat(OPTIMISTIC_WRITE_MAX_RETRIES) { attempt ->
             val current: FirestoreDocumentResponse = try {
-                client.getWithRetry(docUrl) { withAuth() }.body()
+                client.getWithRetry(docUrl) { with(firestoreClient) { withAuth() } }.body()
             } catch (e: FirestoreException) {
                 AppLog.w("MemberRepository", "addMemberPoints: fetch failed for householdId=$householdId, memberId=$memberId", e)
                 if (e.statusCode == 404) return // miembro inexistente: no-op, como antes
@@ -580,8 +573,8 @@ class MemberRepository(
             }
             try {
                 client.patch(docUrl) {
-                    withAuth()
-                    updateMaskFieldPaths("totalPoints")
+                    with(firestoreClient) { withAuth() }
+                    with(firestoreClient) { updateMaskFieldPaths("totalPoints") }
                     current.updateTime?.let { parameter("currentDocument.updateTime", it) }
                     contentType(ContentType.Application.Json)
                     setBody(FirestoreDocument(mapOf("totalPoints" to FirestoreValue(integerValue = newTotal.toString()))))
@@ -713,7 +706,7 @@ class MemberRepository(
         val docUrl = "$baseUrl/households/$householdId/members/$fromMemberId"
         repeat(OPTIMISTIC_WRITE_MAX_RETRIES) { attempt ->
             val current: FirestoreDocumentResponse = try {
-                client.getWithRetry(docUrl) { withAuth() }.body()
+                client.getWithRetry(docUrl) { with(firestoreClient) { withAuth() } }.body()
             } catch (e: FirestoreException) {
                 AppLog.w("MemberRepository", "appreciateMember: fetch failed for householdId=$householdId, fromMemberId=$fromMemberId", e)
                 if (e.statusCode == 404) return AppreciateResult.Error(AppreciateErrorReason.MEMBER_NOT_FOUND)
@@ -732,8 +725,8 @@ class MemberRepository(
             )
             try {
                 client.patch(docUrl) {
-                    withAuth()
-                    updateMaskFieldPaths("appreciationGiven", "appreciationWeekStart")
+                    with(firestoreClient) { withAuth() }
+                    with(firestoreClient) { updateMaskFieldPaths("appreciationGiven", "appreciationWeekStart") }
                     current.updateTime?.let { parameter("currentDocument.updateTime", it) }
                     contentType(ContentType.Application.Json)
                     setBody(FirestoreDocument(fields))
@@ -795,7 +788,7 @@ class MemberRepository(
         val response: FirestoreDocumentResponse = client.getWithRetry(
             "$baseUrl/households/$householdId/members/$memberId/achievements/_meta"
         ) {
-            withAuth()
+            with(firestoreClient) { withAuth() }
         }.body()
         response.fields["unlocked"]?.arrayValue?.values
             ?.mapNotNull { it.stringValue }
@@ -831,7 +824,7 @@ class MemberRepository(
         val now = Clock.System.now().toEpochMilliseconds()
         repeat(OPTIMISTIC_WRITE_MAX_RETRIES) { attempt ->
             val current: FirestoreDocumentResponse? = try {
-                client.getWithRetry(docUrl) { withAuth() }.body()
+                client.getWithRetry(docUrl) { with(firestoreClient) { withAuth() } }.body()
             } catch (e: FirestoreException) {
                 AppLog.w("MemberRepository", "addMemberAchievement: fetch failed for householdId=$householdId, memberId=$memberId", e)
                 if (e.statusCode == 404) null else throw e
@@ -848,8 +841,8 @@ class MemberRepository(
             )
             try {
                 client.patch(docUrl) {
-                    withAuth()
-                    updateMaskFieldPaths("unlocked", "updatedAt")
+                    with(firestoreClient) { withAuth() }
+                    with(firestoreClient) { updateMaskFieldPaths("unlocked", "updatedAt") }
                     if (current?.updateTime != null) {
                         parameter("currentDocument.updateTime", current.updateTime)
                     } else {

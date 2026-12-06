@@ -6,6 +6,10 @@
 // miembro (bloqueados/desbloqueados).
 package org.taskhub.ui.models
 
+import kotlinx.datetime.Clock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import org.taskhub.network.models.MemberResponse
 import org.taskhub.network.models.TaskHistoryResponse
 import org.taskhub.ui.i18n.AppStrings
 
@@ -113,4 +117,26 @@ object AchievementChecker {
      */
     fun countCompletedFromHistory(history: List<TaskHistoryResponse>, memberId: String): Int =
         history.count { it.memberId == memberId }
+
+    /**
+     * Conveniencia que computa [currentHour] y [completedCount] automáticamente
+     * desde [member] y [history]. Ver [checkNewAchievements] para la lógica pura.
+     */
+    fun checkNewAchievements(
+        member: MemberResponse,
+        history: List<TaskHistoryResponse>,
+        alreadyUnlocked: Set<String>
+    ): List<String> {
+        val tz = TimeZone.currentSystemDefault()
+        val now = Clock.System.now()
+        val currentHour = now.toLocalDateTime(tz).hour
+        val completedCount = countCompletedFromHistory(history, member.id)
+        return checkNewAchievements(
+            totalTasksCompleted = completedCount,
+            totalPoints = member.totalPoints,
+            currentStreak = member.currentStreak,
+            lastCompletedHour = currentHour,
+            alreadyUnlocked = alreadyUnlocked
+        )
+    }
 }
